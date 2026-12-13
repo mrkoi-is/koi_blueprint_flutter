@@ -35,3 +35,7 @@ skills:
     description: 为 Koi Feature、共享包和模块补行为测试，覆盖依赖替身、异步错误和会话清理。
     keywords: [test, coverage, widget, provider, regression]
     path: .agents/skills/testing-scaffold/SKILL.md
+  - id: performance-review
+    description: 定位卡顿、响应慢、内存增长和吞吐退化，检查真实负载、根因、性能基线与回退。
+    keywords: [performance, latency, jank, regression, profiling]
+    path: .agents/skills/performance-review/SKILL.md

@@ -134,7 +134,7 @@ final class DiagnosticTrace {
     int attempt,
   ) {
     final id =
-        '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
+        '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(0x100000000)}';
     _data = {
       'id': id,
       'requestId': requestId ?? id,

@@ -1,4 +1,5 @@
 import 'package:koi_core/koi_core.dart';
+import 'package:workbench_app/core/app_performance.dart';
 
 import 'dart:async';
 
@@ -21,7 +22,12 @@ Future<void> main() async {
     () {
       WorkbenchWidgetsFlutterBinding();
       AppDiagnostics.instance.install();
-      runApp(ProviderScope(child: const WorkbenchLauncher()));
+      AppPerformance.install();
+      runApp(
+        ProviderScope(
+          child: const ScrollPerformance(child: WorkbenchLauncher()),
+        ),
+      );
     },
     (error, stack) => AppDiagnostics.instance.record(error, stack, 'zone'),
     zoneSpecification: ZoneSpecification(

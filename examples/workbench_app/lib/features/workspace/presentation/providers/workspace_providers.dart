@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:workbench_app/core/app_performance.dart';
+
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:workbench_app/features/workspace/application/workspace_session.dart';
 import 'package:workbench_app/features/workspace/domain/workspace_models.dart';
@@ -32,13 +34,16 @@ WorkspaceState workspaceSnapshot(Ref ref) {
   final session = ref.watch(workspaceSessionProvider);
   var active = true;
   final subscription = session.changes.listen((_) {
-    if (active) ref.invalidateSelf();
+    if (active) {
+      AppPerformance.recorder.observe('workspace.notify', 0);
+      ref.invalidateSelf();
+    }
   });
   ref.onDispose(() {
     active = false;
     unawaited(subscription.cancel());
   });
-  return session.state;
+  return AppPerformance.measureSync('workspace.derive', () => session.state);
 }
 
 /// Compatibility stream for existing AsyncValue consumers. Owns no state.
@@ -62,7 +67,12 @@ Stream<WorkspaceState> workspaceState(Ref ref) {
 AsyncValue<List<WorkspaceDocument>> visibleDocuments(Ref ref, String query) =>
     ref
         .watch(workspaceStateProvider)
-        .whenData((state) => searchDocuments(state.snapshot.documents, query));
+        .whenData(
+          (state) => AppPerformance.measureSync(
+            'workspace.search',
+            () => searchDocuments(state.snapshot.documents, query),
+          ),
+        );
 
 @riverpod
 Future<Uint8List> assetBytes(Ref ref, String storageKey) =>

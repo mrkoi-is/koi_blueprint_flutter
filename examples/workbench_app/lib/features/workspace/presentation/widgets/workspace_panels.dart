@@ -1,3 +1,4 @@
+import 'package:workbench_app/core/app_performance.dart';
 import 'package:workbench_app/l10n/app_strings.dart';
 import 'package:workbench_app/features/workspace/presentation/widgets/workspace_save_status.dart';
 
@@ -15,7 +16,13 @@ class WorkspaceSidebar extends ConsumerWidget {
   const WorkspaceSidebar({super.key, required this.index});
   final int index;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context, WidgetRef ref) => PerformancePaint(
+    child: AppPerformance.measureSync(
+      'sidebar.build',
+      () => _panel(context, ref),
+    ),
+  );
+  Widget _panel(BuildContext context, WidgetRef ref) {
     final session = ref.watch(workspaceSessionProvider);
     if (index == 0) {
       final state = ref.watch(
@@ -28,7 +35,10 @@ class WorkspaceSidebar extends ConsumerWidget {
         ),
       );
       final query = ref.watch(documentSearchProvider);
-      final documents = searchDocuments(state.documents, query);
+      final documents = AppPerformance.measureSync(
+        'sidebar.search',
+        () => searchDocuments(state.documents, query),
+      );
       return KoiPanel(
         title: context.l10n.text,
         search: KoiSearchField(

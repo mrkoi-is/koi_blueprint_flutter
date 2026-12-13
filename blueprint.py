@@ -887,6 +887,7 @@ def test(args):
 
 def validate(args):
     root = Path(args.workspace).resolve()
+    run([sys.executable, '-B', 'scripts/performance/check.py'], root)
     sdk = SDK(root)
     validation_prerequisites(root, members(root, sdk))
     run([sdk.flutter, 'pub', 'get', '--enforce-lockfile'], root)
@@ -1175,6 +1176,12 @@ def main(argv=None):
     if sys.version_info < MIN_PYTHON:
         print('blueprint: Python 3.11 or newer is required; no files were changed', file=sys.stderr)
         return 2
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments[:1] == ['--performance-upgrade']:
+        return subprocess.run(
+            [sys.executable, '-B', str(ROOT / 'scripts/performance/migrate.py'), *arguments[1:]],
+            stdin=subprocess.DEVNULL, check=False,
+        ).returncode
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     create_parser = commands.add_parser('create', help='Create an independent Flutter workspace', description='Create minimal or workbench from tested sources. Uses a temporary directory and rolls back on failure.')

@@ -1,4 +1,5 @@
 import 'package:koi_core/koi_core.dart';
+import 'package:starter_app/core/app_performance.dart';
 
 import 'dart:async';
 
@@ -16,7 +17,10 @@ void main() {
     () {
       WidgetsFlutterBinding.ensureInitialized();
       AppDiagnostics.instance.install();
-      runApp(ProviderScope(child: const StarterLauncher()));
+      AppPerformance.install();
+      runApp(
+        ProviderScope(child: const ScrollPerformance(child: StarterLauncher())),
+      );
     },
     (error, stack) => AppDiagnostics.instance.record(error, stack, 'zone'),
     zoneSpecification: ZoneSpecification(

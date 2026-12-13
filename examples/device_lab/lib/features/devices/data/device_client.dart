@@ -11,7 +11,7 @@ export 'package:device_lab/features/devices/domain/device_contracts.dart'
 final class PairedDeviceClient {
   final _changes = StreamController<DeviceConnectionState>.broadcast();
   final _pending = <String, Completer<Map<String, Object?>>>{};
-  final _prefix = Random.secure().nextInt(1 << 32).toRadixString(16);
+  final _prefix = Random.secure().nextInt(0x100000000).toRadixString(16);
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
   Timer? _reconnect;

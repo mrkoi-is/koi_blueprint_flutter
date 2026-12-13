@@ -25,6 +25,7 @@
 | 新增或重构路由 | `add-routing` |
 | 审查架构边界 | `architecture-review` |
 | 补充测试 | `testing-scaffold` |
+| 卡顿、资源增长、延迟和性能回归 | `performance-review` |
 
 ## 执行与验证
 

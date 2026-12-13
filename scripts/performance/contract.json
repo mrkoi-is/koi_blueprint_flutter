@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "version": "2.0.0",
+  "units": {
+    "durationMs": "ms",
+    "atMs": "sender-local-ms",
+    "startUs": "sender-local-us"
+  },
+  "dimensions": [
+    "scenario",
+    "revision",
+    "platform",
+    "device",
+    "build",
+    "procedure",
+    "clock",
+    "metric",
+    "network",
+    "dataset",
+    "cold",
+    "concurrency",
+    "rate"
+  ],
+  "workloads": {
+    "search": {
+      "owner": "feature",
+      "input": "ordered query changes",
+      "feedback": "first visible reaction",
+      "done": "latest matching result",
+      "cancel": "discard out-of-date results",
+      "release": "route exit"
+    },
+    "import": {
+      "owner": "session",
+      "input": "same byte count with varying line lengths",
+      "feedback": "first progress",
+      "done": "verified document saved",
+      "cancel": "cancel once, no partial success",
+      "release": "session end"
+    },
+    "scroll": {
+      "owner": "view",
+      "input": "fixed velocity and gesture distance",
+      "feedback": "first nonzero displacement",
+      "done": "stable viewport",
+      "cancel": "interrupted gesture",
+      "release": "view exit"
+    },
+    "query": {
+      "owner": "service",
+      "input": "fixed arrival times and cardinality",
+      "feedback": "response headers",
+      "done": "payload checked",
+      "cancel": "timeout or client cancellation",
+      "release": "transaction and connection returned"
+    }
+  },
+  "cases": [
+    ["nominal", 80, 80, "PASS"],
+    ["threshold", 80, 88, "PASS"],
+    ["sustained", 80, 89, "FAIL"],
+    ["absolute", 199, 201, "FAIL"],
+    ["noise", 1, 2, "PASS"],
+    ["missing", null, 82, "BLOCKED"]
+  ]
+}

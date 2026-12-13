@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:koi_admin_app/app.dart';
+import 'package:koi_admin_app/core/app_performance.dart';
 import 'package:koi_admin_app/core/config/app_environment.dart';
 import 'package:koi_admin_app/features/auth/data/datasources/auth_data_source.dart';
 import 'package:koi_admin_app/features/auth/data/datasources/mock_auth_data_source.dart';
@@ -66,7 +67,7 @@ Future<ProviderContainer> bootstrap({KoiTokenSession? tokenStorage}) async {
   runApp(
     UncontrolledProviderScope(
       container: container,
-      child: const KoiBlueprintAdminApp(),
+      child: const ScrollPerformance(child: KoiBlueprintAdminApp()),
     ),
   );
   return container;
