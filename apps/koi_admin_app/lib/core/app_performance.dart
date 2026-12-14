@@ -1,45 +1,56 @@
 import 'dart:async';
-import 'dart:math';
 import 'dart:ui' show FramePhase, FrameTiming;
 
 import 'package:flutter/widgets.dart';
+import 'package:koi_core/perf_history.dart';
 import 'package:koi_core/performance.dart';
+import 'package:koi_core/perf_trace.dart';
+import 'package:koi_admin_app/core/history_native.dart'
+    if (dart.library.js_interop) 'package:koi_admin_app/core/history_web.dart';
 
 /// Frame aggregates use engine timings, not the time the batch arrived.
 final class AppPerformance with WidgetsBindingObserver {
   AppPerformance._();
   static final _owner = AppPerformance._();
-  static final recorder = PerfRecorder();
-  static FrameWindow? _activeWindow;
+  static int _roots = 0;
+  static const enabled = bool.fromEnvironment(
+    'KOI_PERFORMANCE_ENABLED',
+    defaultValue: true,
+  );
+  static final recorder = PerfRecorder(enabled: enabled, maxGroups: 32);
+  static final store = AppHistoryStore();
+  static final history = PerfHistory(recorder, store);
+  static final _framesSession = FrameSession(recorder);
 
   static void beginWindow(int startUs) {
-    if (!_owner._attached || _activeWindow != null) {
-      throw StateError('No host or another frame window is active');
-    }
-    _activeWindow = FrameWindow(startUs);
+    if (!_owner._attached) throw StateError('No host');
+    _framesSession.begin(startUs);
   }
 
-  static Future<Map<String, Object>> endWindow(
-    int endUs,
-    int expectedFrames,
-  ) async {
-    final active = _activeWindow;
-    if (active == null) throw StateError('No active window');
-    try {
-      final score = active.finish(endUs: endUs, expectedFrames: expectedFrames);
-      WidgetsBinding.instance.scheduleFrame();
-      return await score;
-    } finally {
-      if (identical(active, _activeWindow)) _activeWindow = null;
-    }
+  static Future<Map<String, Object>> endWindow(int endUs, int expectedFrames) =>
+      _framesSession.finish(
+        endUs,
+        expectedFrames,
+        WidgetsBinding.instance.scheduleFrame,
+      );
+
+  /// 可等待退出时只做有界本地排空。故障不得妨碍业务退出。
+  static Future<bool> drain() async {
+    if (!enabled || !_owner._attached) return true;
+    return history.drain().timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => false,
+    );
   }
 
   bool _attached = false;
   Timer? _resume;
   int _generation = 0;
   static void install() {
-    if (_owner._attached) return;
+    if (!enabled || _owner._attached) return;
     _owner._attached = true;
+    PerfTrace.attach(recorder);
+    history.attach();
     final binding = WidgetsBinding.instance;
     binding.addObserver(_owner);
     binding.addTimingsCallback(_owner._frames);
@@ -58,34 +69,28 @@ final class AppPerformance with WidgetsBindingObserver {
   static void dispose() {
     if (!_owner._attached) return;
     _owner._attached = false;
-    _activeWindow = null;
+    PerfTrace.detach(recorder);
+    history.detach();
+    unawaited(history.drain());
+    _framesSession.close();
+    _owner._generation++;
     _owner._resume?.cancel();
     recorder.setPressure(false);
     WidgetsBinding.instance.removeTimingsCallback(_owner._frames);
     WidgetsBinding.instance.removeObserver(_owner);
-    unawaited(recorder.flush());
+    recorder.connect(null);
   }
 
   void _frames(List<FrameTiming> timings) {
     final views = WidgetsBinding.instance.platformDispatcher.views;
     final hz = views.length == 1 ? views.first.display.refreshRate : 0.0;
     for (final frame in timings) {
-      final ui = frame.buildDuration.inMicroseconds;
-      final raster = frame.rasterDuration.inMicroseconds;
-      _activeWindow?.add(
+      _framesSession.record(
         start: frame.timestampInMicroseconds(FramePhase.buildStart),
-        build: ui,
-        raster: raster,
+        build: frame.buildDuration.inMicroseconds,
+        raster: frame.rasterDuration.inMicroseconds,
         hz: hz,
-      );
-      recorder.observe(
-        hz > 0 ? 'frame.render' : 'frame.unclassified',
-        max(ui, raster) / 1000,
         frame: frame.frameNumber,
-        startUs: frame.timestampInMicroseconds(FramePhase.buildStart),
-        buildUs: ui,
-        rasterUs: raster,
-        budgetMs: hz > 0 ? 1000 / hz : double.infinity,
       );
     }
   }
@@ -103,8 +108,40 @@ final class AppPerformance with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     recorder.observe('lifecycle.${state.name}', 0);
-    if (state == AppLifecycleState.paused) unawaited(recorder.flush());
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(recorder.flush());
+      unawaited(history.drain());
+    }
   }
+}
+
+/// 只有装配根拥有全局监听器。页面内的滚动探针不负责销毁全局资源。
+class PerformanceRoot extends StatefulWidget {
+  const PerformanceRoot({required this.child, super.key});
+  final Widget child;
+  @override
+  State<PerformanceRoot> createState() => _PerformanceRootState();
+}
+
+class _PerformanceRootState extends State<PerformanceRoot> {
+  @override
+  void initState() {
+    super.initState();
+    AppPerformance._roots++;
+    AppPerformance.install();
+  }
+
+  @override
+  void dispose() {
+    if (--AppPerformance._roots == 0) AppPerformance.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AppPerformance.enabled
+      ? ScrollPerformance(child: widget.child)
+      : widget.child;
 }
 
 /// Measures a framework update, not physical presentation on the display.
@@ -123,13 +160,13 @@ final class _ScrollRun {
 }
 
 class _ScrollPerformanceState extends State<ScrollPerformance> {
-  final _active = <BuildContext, _ScrollRun>{};
+  // 异常移除而无 ScrollEnd 的列表不能被全局探针强引用。
+  final _active = Expando<_ScrollRun>();
 
   bool _record(ScrollNotification event) {
     final source = event.context;
-    if (source == null) return false;
+    if (!AppPerformance.enabled || source == null) return false;
     if (event is ScrollStartNotification) {
-      if (_active.length >= 16) _active.remove(_active.keys.first);
       _active[source] = _ScrollRun();
       return false;
     }
@@ -144,8 +181,13 @@ class _ScrollPerformanceState extends State<ScrollPerformance> {
         run.watch.elapsedMicroseconds / 1000,
         trace: run.trace,
       );
+      final generation = AppPerformance._owner._generation;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        if (!mounted ||
+            !source.mounted ||
+            generation != AppPerformance._owner._generation) {
+          return;
+        }
         AppPerformance.recorder.observe(
           'scroll.firstFrameCallback',
           run.watch.elapsedMicroseconds / 1000,
@@ -154,7 +196,7 @@ class _ScrollPerformanceState extends State<ScrollPerformance> {
       });
     }
     if (event is ScrollEndNotification) {
-      _active.remove(source);
+      _active[source] = null;
       AppPerformance.recorder.observe(
         run.moved ? 'scroll.end' : 'scroll.noMovement',
         run.watch.elapsedMicroseconds / 1000,
@@ -163,12 +205,6 @@ class _ScrollPerformanceState extends State<ScrollPerformance> {
       );
     }
     return false;
-  }
-
-  @override
-  void dispose() {
-    _active.clear();
-    super.dispose();
   }
 
   @override

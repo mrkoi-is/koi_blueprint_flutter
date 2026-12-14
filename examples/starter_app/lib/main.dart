@@ -19,7 +19,7 @@ void main() {
       AppDiagnostics.instance.install();
       AppPerformance.install();
       runApp(
-        ProviderScope(child: const ScrollPerformance(child: StarterLauncher())),
+        ProviderScope(child: const PerformanceRoot(child: StarterLauncher())),
       );
     },
     (error, stack) => AppDiagnostics.instance.record(error, stack, 'zone'),

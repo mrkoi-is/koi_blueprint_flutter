@@ -16,7 +16,9 @@ def require(condition, message):
 
 
 def digest(value):
-    return sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    return sha256(
+        json.dumps(value, sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
 
 
 def num(value):
@@ -24,7 +26,9 @@ def num(value):
 
 
 def valid_id(value):
-    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", value)
+    return isinstance(value, str) and re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", value
+    )
 
 
 def measure(sample):
@@ -76,13 +80,19 @@ def measure(sample):
     require(num(rule["maxLatePct"]) and rule["maxLatePct"] < 100, "迟发预算不合法")
     require(
         isinstance(rule["resources"], dict)
-        and {"cpuPct", "rssMiB", "writeBytes", "networkBytes"} <= rule["resources"].keys()
+        and {"cpuPct", "rssMiB", "writeBytes", "networkBytes"}
+        <= rule["resources"].keys()
         and all(num(limit) for limit in rule["resources"].values()),
         "资源目标缺失",
     )
     rows = sample["rounds"]
     require(isinstance(rows, list) and len(rows) >= 3, "少于三轮")
     summary, violations, missing = [], [], []
+    require(
+        type(sample.get("expectedCancelled", 0)) is int
+        and sample.get("expectedCancelled", 0) >= 0,
+        "期望取消次数必须是非负整数",
+    )
     expected = rows[0]["planned"]
     require(type(expected) is int and expected > 0, "无效负载")
     ids = set()
@@ -97,7 +107,9 @@ def measure(sample):
             violations.append(f"{i} 功能或资源超限")
         if row["failed"] or row["rejected"] or row["pending"]:
             violations.append(f"{i} 失败、拒绝或积压")
-        total = len(times) + sum(row[k] for k in ("failed", "cancelled", "rejected", "pending"))
+        total = len(times) + sum(
+            row[k] for k in ("failed", "cancelled", "rejected", "pending")
+        )
         if (
             row["sent"] != total
             or row["sent"] != row["planned"]
@@ -117,7 +129,9 @@ def measure(sample):
             or (row["sent"] - due) * 100 > rule["maxLatePct"] * row["sent"]
         ):
             missing.append(f"{i} 实际送达节奏不足")
-        if any(k in row and row[k] != sample[k] for k in ("cold", "concurrency", "rate")):
+        if any(
+            k in row and row[k] != sample[k] for k in ("cold", "concurrency", "rate")
+        ):
             missing.append(f"{i} 轮次环境偏离")
         if row.get("expectedCancelled", 0) != sample.get("expectedCancelled", 0):
             missing.append(f"{i} 取消数量偏离")
@@ -195,7 +209,8 @@ def score(sample, baseline=None):
                     a["p95"] * max(rule["regressionPct"], rule["noisePct"]) / 100,
                 )
                 checks.append(
-                    b["median"] - a["median"] > threshold or b["p95"] - a["p95"] > tail_threshold
+                    b["median"] - a["median"] > threshold
+                    or b["p95"] - a["p95"] > tail_threshold
                 )
             now["slower"] = checks
             regressed = any(sum(checks[i : i + 3]) >= 2 for i in range(len(checks) - 2))
@@ -203,7 +218,9 @@ def score(sample, baseline=None):
             if regressed:
                 now["failed"].append("持续退化")
     now["regression"] = regression
-    now["status"] = "FAIL" if now["failed"] else ("BLOCKED" if now["missing"] else "PASS")
+    now["status"] = (
+        "FAIL" if now["failed"] else ("BLOCKED" if now["missing"] else "PASS")
+    )
     return now
 
 
@@ -234,7 +251,8 @@ def register(sample, registry, store, approval=None, *, proof=None):
     history = sorted(directory.glob("*.json"))
     if approval is None:
         require(
-            all(v["origin"] == "new" and not v.get("lastDigest") for v in owners) and not history,
+            all(v["origin"] == "new" and not v.get("lastDigest") for v in owners)
+            and not history,
             "已有场景需人工批准",
         )
     else:
@@ -249,7 +267,9 @@ def register(sample, registry, store, approval=None, *, proof=None):
         )
     index = 1 + max((int(p.stem) for p in history), default=0)
     entry = directory / f"{index:06}.json"
-    record = dict(sample=sample, raw=raw, approval=approval, digest=digest(sample), stableId=key)
+    record = dict(
+        sample=sample, raw=raw, approval=approval, digest=digest(sample), stableId=key
+    )
     require(all(v.get("lastDigest") != digest(sample) for v in owners), "不得重复登记")
 
     with entry.open("x", encoding="utf-8") as f:

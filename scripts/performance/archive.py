@@ -17,7 +17,10 @@ CAPACITY = 32
 def validate(snapshot):
     require(type(snapshot["schema"]) is int and snapshot["schema"] == 1, "未知快照版本")
     require(type(snapshot["total"]) is int and snapshot["total"] >= 0, "事件量无效")
-    require(len(snapshot["details"]) <= 128 and len(snapshot["groups"]) <= 64, "快照超过采集上限")
+    require(
+        len(snapshot["details"]) <= 128 and len(snapshot["groups"]) <= 64,
+        "快照超过采集上限",
+    )
     require(len(snapshot.get("recent", [])) <= 8, "近期窗口超过上限")
     events = list(snapshot["details"])
     events.extend(snapshot.get("recent", []))
@@ -25,15 +28,31 @@ def validate(snapshot):
         events.extend((group["first"], group["worst"]))
     for e in events:
         require(
-            e["schema"] == 1 and all(valid_id(e[k]) for k in ("id", "span", "action")), "事件缺字段"
+            e["schema"] == 1 and all(valid_id(e[k]) for k in ("id", "span", "action")),
+            "事件缺字段",
         )
         require(e["outcome"] in ("ok", "failed", "cancelled", "rejected"), "结果未知")
         for field in ("durationMs", "atMs"):
             v = e[field]
-            require(type(v) in (int, float) and math.isfinite(v) and v >= 0, "无效毫秒数")
-    require(len(snapshot["counters"]) <= 64, "指标数量超过上限")
+            require(
+                type(v) in (int, float) and math.isfinite(v) and v >= 0, "无效毫秒数"
+            )
+    counters = snapshot["counters"]
+    require(isinstance(counters, dict) and len(counters) <= 64, "指标数量超过上限")
     require(
-        sum(v["total"] for v in snapshot["counters"].values()) == snapshot["total"], "汇总不完整"
+        all(
+            valid_id(k)
+            and isinstance(v, dict)
+            and type(v.get("total")) is int
+            and 0 <= v["total"] <= snapshot["total"]
+            for k, v in counters.items()
+        ),
+        "无效计数",
+    )
+    inspect([("local", snapshot)])
+    require(
+        sum(v["total"] for v in snapshot["counters"].values()) == snapshot["total"],
+        "汇总不完整",
     )
 
 

@@ -67,7 +67,7 @@ Future<ProviderContainer> bootstrap({KoiTokenSession? tokenStorage}) async {
   runApp(
     UncontrolledProviderScope(
       container: container,
-      child: const ScrollPerformance(child: KoiBlueprintAdminApp()),
+      child: const PerformanceRoot(child: KoiBlueprintAdminApp()),
     ),
   );
   return container;

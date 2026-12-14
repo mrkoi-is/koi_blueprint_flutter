@@ -24,9 +24,7 @@ Future<void> main() async {
       AppDiagnostics.instance.install();
       AppPerformance.install();
       runApp(
-        ProviderScope(
-          child: const ScrollPerformance(child: WorkbenchLauncher()),
-        ),
+        ProviderScope(child: const PerformanceRoot(child: WorkbenchLauncher())),
       );
     },
     (error, stack) => AppDiagnostics.instance.record(error, stack, 'zone'),

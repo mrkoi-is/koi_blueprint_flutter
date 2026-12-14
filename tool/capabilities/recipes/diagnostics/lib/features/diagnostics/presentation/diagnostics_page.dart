@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:koi_core/koi_core.dart';
+import 'package:__APP_PACKAGE__/core/app_performance.dart';
 import 'package:koi_diagnostics/koi_diagnostics.dart';
 import 'package:__APP_PACKAGE__/core/diagnostics/installed_diagnostics.dart';
 import 'package:__APP_PACKAGE__/features/diagnostics/application/diagnostic_export.dart';
@@ -27,8 +28,10 @@ class DiagnosticsPage extends ConsumerStatefulWidget {
 // These filters, page cursor and export feedback are transient view state;
 // the host runtime owns capture, persistence and the remote server.
 class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
-  final _search = TextEditingController();
-  final _source = TextEditingController();
+  final _filters = (
+    search: TextEditingController(),
+    source: TextEditingController(),
+  );
   AppLogLevel? _level;
   String _kind = 'log';
   int? _cursor;
@@ -38,8 +41,10 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
   String? _message;
   DiagnosticQuery get _query => DiagnosticQuery(
     level: _level,
-    text: _search.text,
-    source: _source.text.trim().isEmpty ? null : _source.text.trim(),
+    text: _filters.search.text,
+    source: _filters.source.text.trim().isEmpty
+        ? null
+        : _filters.source.text.trim(),
     kind: _kind,
   );
   DiagnosticStrings get strings {
@@ -81,8 +86,8 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
 
   @override
   void dispose() {
-    _search.dispose();
-    _source.dispose();
+    _filters.search.dispose();
+    _filters.source.dispose();
     super.dispose();
   }
 
@@ -93,7 +98,20 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     final store = ref.watch(diagnosticStoreProvider);
     if (_revision != store.revision) _read();
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.diagTitle)),
+      appBar: AppBar(
+        title: Text(l10n.diagTitle),
+        actions: [
+          if (AppPerformance.enabled)
+            IconButton(
+              icon: const Icon(Icons.speed),
+              tooltip: l10n.diagTitle,
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => const _PerformancePage(),
+              ),
+            ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -119,7 +137,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                 SizedBox(
                   width: 220,
                   child: TextField(
-                    controller: _search,
+                    controller: _filters.search,
                     decoration: InputDecoration(labelText: l10n.diagSearch),
                     onChanged: (_) => _refresh(),
                   ),
@@ -127,7 +145,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                 SizedBox(
                   width: 160,
                   child: TextField(
-                    controller: _source,
+                    controller: _filters.source,
                     decoration: InputDecoration(labelText: l10n.diagSource),
                     onChanged: (_) => _refresh(),
                   ),
@@ -305,4 +323,92 @@ class _LanControlsState extends State<_LanControls> {
       );
     },
   );
+}
+
+/// 按页读取本机诊断，只有用户展开时才格式化明细。
+class _PerformancePage extends StatefulWidget {
+  const _PerformancePage();
+  @override
+  State<_PerformancePage> createState() => _PerformancePageState();
+}
+
+class _PerformancePageState extends State<_PerformancePage> {
+  int _offset = 0;
+  late Future<List<String>> _read = AppPerformance.store.page();
+  void _move(int delta) => setState(() {
+    _offset += delta;
+    _read = AppPerformance.store.page(offset: _offset);
+  });
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(AppLocalizations.of(context)!.diagTitle),
+    content: SizedBox(
+      width: 540,
+      height: 380,
+      child: FutureBuilder<List<String>>(
+        future: _read,
+        builder: (context, state) {
+          if (state.hasError) return const Icon(Icons.error_outline);
+          if (state.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final rows = state.requireData;
+          return Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  children: [
+                    for (final row in rows) _entry(row),
+                    if (rows.isEmpty) const Icon(Icons.inbox_outlined),
+                  ],
+                ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.chevron_left),
+                    onPressed: _offset == 0 ? null : () => _move(-4),
+                  ),
+                  Text('${1 + _offset ~/ 4}'),
+                  IconButton(
+                    icon: const Icon(Icons.chevron_right),
+                    onPressed: rows.length < 4 ? null : () => _move(4),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+      ),
+    ],
+  );
+
+  Widget _entry(String body) {
+    try {
+      final data = jsonDecode(body) as Map<String, dynamic>;
+      final counters = data['counters'] as Map;
+      return ExpansionTile(
+        key: ValueKey(body),
+        title: Text('${data["mode"]} · ${data["total"]}'),
+        subtitle: Text(counters.keys.take(4).join(' · ')),
+        children: [
+          Builder(
+            builder: (_) => SelectableText(
+              const JsonEncoder.withIndent('  ').convert(data),
+            ),
+          ),
+        ],
+      );
+    } on Object {
+      return const Icon(Icons.error_outline);
+    }
+  }
 }

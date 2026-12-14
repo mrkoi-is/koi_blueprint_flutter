@@ -8,6 +8,7 @@ from pathlib import Path
 from gate import digest, read, register
 from records import aggregate, evaluate, extract, workload
 from test_gate import sample
+from upgrade_gate import combined
 
 
 def fixture(version="v1", ms=80):
@@ -55,6 +56,24 @@ class EvidenceTest(unittest.TestCase):
         self.registry.write_text(
             json.dumps({"scenarios": {"search": self.row, "lookup": self.row}})
         )
+
+    def test_previous_migration_is_a_second_mandatory_comparison(self):
+        historic = self.initial()
+        current, proof = self.emit(fixture("v3", 80))
+        original = fixture("v2", 70)
+        self.emit(original)
+        raw = self.root / "v2.events.json"
+        def compare():
+            return combined(current, proof, self.registry, historic, raw, digest(original))
+        answer = compare()
+        self.assertEqual(answer["history"]["status"], "PASS")
+        self.assertEqual(answer["before"]["status"], "FAIL")
+        self.assertEqual(answer["status"], "FAIL")
+        original = fixture("v2", 80)
+        raw.write_text(json.dumps(original))
+        self.assertEqual(compare()["status"], "PASS")
+        raw.write_text("{}")
+        self.assertEqual(compare()["status"], "BLOCKED")
 
     def emit(self, raw):
         name = raw["captureId"]
@@ -146,3 +165,13 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(evaluate(data, None, proof, self.registry, self.root)["status"], "BLOCKED")
         self.assertFalse((self.root / "search").exists())
         self.assertEqual(read(self.registry)["scenarios"]["search"]["origin"], "new")
+
+    def test_relabelled_capture_and_partial_replay_are_blocked(self):
+        old = self.initial()
+        for n in (1, 3):
+            replay = fixture("v" + str(n + 2))
+            replay["runs"][:n] = fixture()["runs"][:n]
+            replay["runs"][0]["events"][0]["annotation"] = "different metadata"
+            data, proof = self.emit(replay)
+            with self.subTest(n=n), self.assertRaisesRegex(ValueError, "复用"):
+                evaluate(data, old, proof, self.registry)

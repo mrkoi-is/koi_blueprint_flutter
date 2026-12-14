@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 import tempfile
 from pathlib import Path
 
@@ -33,6 +34,14 @@ SKIP = {
     ".gradle",
     ".fvm",
     ".flutter-plugins",
+    ".plugin_symlinks",
+    ".symlinks",
+    ".pub",
+    ".swiftpm",
+    "ephemeral",
+    "local.properties",
+    "Generated.xcconfig",
+    "flutter_export_environment.sh",
     ".flutter-plugins-dependencies",
 }
 
@@ -108,6 +117,9 @@ def protected(name):
             "gradle.lockfile",
         }
         or name.endswith(".lock")
+        or name.startswith("history/")
+        or "/performance/history/" in name
+        or name.startswith(".blueprint/upgrades/")
         or name.startswith(
             (
                 ".blueprint/baseline/",
@@ -147,7 +159,9 @@ def verified(root):
 
 def allowed(k, before, after):
     if k.startswith(".blueprint/baseline/"):
-        return before is None and after is not None and k == ".blueprint/baseline/" + after
+        return (
+            before is None and after is not None and k == ".blueprint/baseline/" + after
+        )
     return after is not None and not protected(k)
 
 
@@ -156,7 +170,10 @@ def validate_flutter(root):
     raw = contents(file_at(root, "blueprint.json"))
     check(raw is not None, "missing Flutter provenance")
     meta = json.loads(raw)
-    check(isinstance(meta, dict) and meta.get("schema") == 2, "unsupported Flutter history schema")
+    check(
+        isinstance(meta, dict) and meta.get("schema") == 2,
+        "unsupported Flutter history schema",
+    )
     source = meta.get("source")
     managed = meta.get("managedFiles")
 
@@ -181,7 +198,11 @@ def validate_flutter(root):
             and valid(item.get("sha256"))
             and (
                 valid(item.get("sourceSha256"))
-                or ("source" in item and item["source"] is None and "sourceSha256" not in item)
+                or (
+                    "source" in item
+                    and item["source"] is None
+                    and "sourceSha256" not in item
+                )
             ),
             "missing managed digest",
         )
@@ -207,7 +228,10 @@ def preview(base, source, project):
     if (
         "blueprint.json" in old
         or "blueprint.json" in new
-        or ((project / ".blueprint/baseline").exists() and (project / "blueprint.py").exists())
+        or (
+            (project / ".blueprint/baseline").exists()
+            and (project / "blueprint.py").exists()
+        )
     ):
         old_meta = validate_flutter(base)
         new_meta = validate_flutter(source)
@@ -216,14 +240,59 @@ def preview(base, source, project):
             local_meta in (old_meta, new_meta),
             "unmatched Flutter metadata, resolve provenance first",
         )
+        descriptors = [
+            json.loads((d / "blueprint.json").read_bytes())
+            for d in (base, source, project)
+        ]
+        for field in ("name", "app", "template", "platforms", "configurationSha256"):
+            check(
+                all(d.get(field) == descriptors[0].get(field) for d in descriptors),
+                f"Flutter project identity differs: {field}",
+            )
+    # 声明变化会改变工作区解析。锁发生变化时不单独覆盖任一成员的依赖。
+    # 已手动合并的文件同样绑定到计划，在中断恢复前重新核对。
+    paths = old.keys() | new.keys()
+    manifests = {
+        k
+        for k in paths
+        if Path(k).name in ("pubspec.yaml", "pubspec.lock")
+        and not k.startswith(".blueprint/")
+    }
+    guards = {}
+    paired = set()
+    locks = {k for k in manifests if Path(k).name == "pubspec.lock"}
+    for k in sorted(manifests):
+        current = sha(contents(file_at(project, k)))
+        guards[k] = current
+        if k in locks and (old.get(k) != new.get(k) or current != new.get(k)):
+            for manifest in manifests - locks:
+                if old.get(manifest) != new.get(manifest) and Path(
+                    manifest
+                ).is_relative_to(Path(k).parent):
+                    paired.update((manifest, k))
     retained = []
     updates = []
     conflicts = []
-    for k in sorted(old.keys() | new.keys()):
+    # 同目录 npm 锁文件受保护时，不能只应用清单，留下无法 npm ci 的工程。
+    # 清单和锁文件由维护者在副本中成对核对。两者均匹配后才继续其他文件。
+    npm_pairs = set()
+    for lock in old.keys() | new.keys():
+        if Path(lock).name not in {"package-lock.json", "npm-shrinkwrap.json"}:
+            continue
+        manifest = Path(lock).with_name("package.json").as_posix()
+        if manifest in new and old.get(lock) != new.get(lock):
+            npm_pairs.update((lock, manifest))
+    for k in sorted(paths):
+        if k in paired and guards[k] != new.get(k):
+            conflicts.append(k)
+            continue
         if old.get(k) == new.get(k):
             continue
         local = sha(contents(file_at(project, k)))
         if local == new.get(k):
+            continue
+        if k in npm_pairs:
+            conflicts.append(k)
             continue
         if k.startswith(".blueprint/baseline/") and k in new:
             check(allowed(k, None, new[k]), "invalid baseline blob")
@@ -234,7 +303,10 @@ def preview(base, source, project):
             continue
         if protected(k) or k not in new:
             retained.append(
-                {"path": k, "reason": "protected" if protected(k) else "missing_in_new_source"}
+                {
+                    "path": k,
+                    "reason": "protected" if protected(k) else "missing_in_new_source",
+                }
             )
             continue
         if local != old.get(k):
@@ -243,6 +315,9 @@ def preview(base, source, project):
             updates.append(dict(path=k, before=local, after=new.get(k)))
     plan = dict(
         projectRoot=str(project),
+        dependencyGuards={
+            k: v for k, v in guards.items() if k not in {r["path"] for r in updates}
+        },
         retained=retained,
         versions=[original_version, target_version],
         original=identity(old),
@@ -267,6 +342,22 @@ def replace(path, data, mode):
             os.replace(f.name, path)
         finally:
             Path(f.name).unlink(missing_ok=True)
+
+
+def check_guards(project, plan):
+    for k, expected in plan.get("dependencyGuards", {}).items():
+        check(
+            sha(contents(file_at(project, k))) == expected,
+            f"changed Flutter dependency: {k}",
+        )
+
+
+def mode_check(path, row):
+    if path.exists() and "targetMode" in row:
+        check(
+            stat.S_IMODE(path.stat().st_mode) == row["targetMode"],
+            f"changed file mode: {path}",
+        )
 
 
 def apply(base, source, project, backup, expected):
@@ -295,8 +386,13 @@ def apply(base, source, project, backup, expected):
         if data is not None:
             out = file_at(backup / "files", row["path"])
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(data)
+            with out.open("xb") as saved:
+                saved.write(data)
+                saved.flush()
+                os.fsync(saved.fileno())
             row["mode"] = stat.S_IMODE(path.stat().st_mode)
+        src = file_at(source, row["path"])
+        row["targetMode"] = row.get("mode", 0o755 if os.access(src, os.X_OK) else 0o644)
     plan["folders"] = sorted(folders, key=len, reverse=True)
     plan["project"] = str(project)
     plan["journalDigest"] = identity(plan)
@@ -304,8 +400,10 @@ def apply(base, source, project, backup, expected):
         json.dump(plan, f, indent=2)
         f.flush()
         os.fsync(f.fileno())
+    check_guards(project, plan)
     for row in plan["updates"]:
         path = file_at(project, row["path"])
+        mode_check(path, row)
         source_path = file_at(source, row["path"])
         data = contents(source_path)
         check(
@@ -313,7 +411,7 @@ def apply(base, source, project, backup, expected):
             "changed during operation",
         )
         check(allowed(row["path"], row["before"], row["after"]), "unsupported mutation")
-        mode = row.get("mode", 0o755 if os.access(source_path, os.X_OK) else 0o644)
+        mode = row["targetMode"]
         replace(path, data, mode)
     return plan
 
@@ -325,11 +423,13 @@ def rollback(project, backup):
         identity(plan) == expected and plan["project"] == str(project),
         "wrong project or damaged journal",
     )
+    check_guards(project, plan)
     restore = []
     for row in plan["updates"]:
         path = file_at(project, row["path"])
         check(allowed(row["path"], row["before"], row["after"]), "unsupported rollback")
         local = sha(contents(path))
+        mode_check(path, row)
         if local == row["before"]:
             continue
         check(local == row["after"], f"local edits: {path}")
@@ -337,6 +437,7 @@ def rollback(project, backup):
         check(sha(data) == row["before"], "backup mismatch")
         restore.append((path, data, row))
     for path, data, row in restore:
+        mode_check(path, row)
         check(sha(contents(path)) == row["after"], "changed during rollback")
         replace(path, data, row.get("mode", 0o644))
     for folder in plan["folders"]:
@@ -363,32 +464,47 @@ def resume(base, source, project, backup, expected):
         and journal["versions"] == [old_version, new_version],
         "changed input",
     )
+    check_guards(project, journal)
     remaining = []
     for row in journal["updates"]:
         k = row["path"]
         check(
-            k in target and target[k] == row["after"] and allowed(k, row["before"], row["after"]),
+            k in target
+            and target[k] == row["after"]
+            and allowed(k, row["before"], row["after"]),
             "unsupported mutation",
         )
         path = file_at(project, k)
+        mode_check(path, row)
         current = sha(contents(path))
+        # 已升级、尚未升级的文件都必须可恢复。完整预检通过后才可继续写入。
+        check(
+            sha(contents(file_at(backup / "files", k))) == row["before"],
+            f"missing or changed backup: {k}",
+        )
         if current == row["after"]:
             continue
-        check(
-            current == row["before"]
-            and sha(contents(file_at(backup / "files", k))) == row["before"],
-            f"changed local file or backup: {k}",
-        )
+        check(current == row["before"], f"changed local file: {k}")
         remaining.append(row)
     for row in remaining:
         path = file_at(project, row["path"])
+        mode_check(path, row)
         src = file_at(source, row["path"])
         data = contents(src)
         check(
-            data is not None and sha(data) == row["after"] and sha(contents(path)) == row["before"],
+            data is not None
+            and sha(data) == row["after"]
+            and sha(contents(path)) == row["before"],
             "changed during resume",
         )
-        replace(path, data, row.get("mode", 0o755 if os.access(src, os.X_OK) else 0o644))
+        replace(
+            path,
+            data,
+            row.get(
+                "targetMode",
+                row.get("mode", 0o755 if os.access(src, os.X_OK) else 0o644),
+            ),
+        )
     return {"resumed": len(remaining)}
 
 
@@ -403,7 +519,9 @@ def main():
     p.add_argument("--plan-id")
     args = p.parse_args()
     if args.mode == "seal":
-        check(args.source and not args.project, "--source required, do not seal project")
+        check(
+            args.source and not args.project, "--source required, do not seal project"
+        )
         return seal(args.source.resolve(strict=True), args.version)
     check(args.project, "--project required")
     project = args.project.resolve(strict=True)
@@ -415,7 +533,9 @@ def main():
     source = args.source.resolve(strict=True)
     if args.mode == "resume":
         check(args.backup and args.plan_id, "backup and plan id required")
-        return resume(base, source, project, args.backup.resolve(strict=True), args.plan_id)
+        return resume(
+            base, source, project, args.backup.resolve(strict=True), args.plan_id
+        )
     if args.mode == "preview":
         return preview(base, source, project)
     check(args.backup and args.plan_id, "--backup and --plan-id required")
@@ -426,7 +546,8 @@ if __name__ == "__main__":
     try:
         result = main()
     except (ValueError, OSError, KeyError, TypeError) as exc:
-        raise SystemExit(f"BLOCKED: {exc}") from exc
+        print(f"BLOCKED: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
     print(json.dumps(result, indent=2, ensure_ascii=False))
     if result.get("conflicts"):
         raise SystemExit(2)

@@ -1,5 +1,5 @@
 name: koi_blueprint_flutter
-version: 0.3.2
+version: 0.4.0-alpha.2
 publish_to: none
 description: Koi Flutter monorepo blueprint
 repository: https://github.com/mrkoi-is/koi_blueprint_flutter

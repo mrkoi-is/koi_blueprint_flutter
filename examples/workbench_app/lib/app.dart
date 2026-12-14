@@ -1,3 +1,4 @@
+import 'package:workbench_app/core/app_performance.dart';
 import 'package:workbench_app/l10n/app_locale_policy.dart';
 import 'package:koi_core/koi_core.dart';
 import 'package:workbench_app/core/capabilities/app_capabilities.dart';
@@ -111,6 +112,7 @@ class _WorkbenchAppState extends State<WorkbenchApp>
         ),
       );
     }
+    await AppPerformance.drain();
     return AppExitResponse.exit;
   }
 

@@ -31,6 +31,28 @@ class TestUpgrade(unittest.TestCase):
         seal(self.new, "new-v2")
         self.args = (self.old, self.new, self.app)
 
+    def test_npm_lock_and_manifest_never_migrate_separately(self):
+        for root in self.args:
+            folder = root / "client"
+            folder.mkdir()
+            version = "new" if root == self.new else "old"
+            for name in ("package.json", "package-lock.json"):
+                (folder / name).write_text(version)
+            if root != self.app:
+                (root / ".koi-sources.json").unlink()
+                seal(root, version)
+        before = index(self.app)
+        plan = preview(*self.args)
+        self.assertEqual(plan["conflicts"], ["client/package-lock.json", "client/package.json"])
+        with self.assertRaises(ValueError):
+            apply(*self.args, self.store, plan["planId"])
+        self.assertEqual(before, index(self.app))
+        self.assertFalse(self.store.exists())
+        (self.app / "client/package-lock.json").write_text("new")
+        self.assertEqual(preview(*self.args)["conflicts"], ["client/package.json"])
+        (self.app / "client/package.json").write_text("new")
+        self.assertFalse(preview(*self.args)["conflicts"])
+
     def test_round_trip(self):
         before = index(self.app)
         plan = preview(*self.args)
@@ -160,3 +182,31 @@ class TestUpgrade(unittest.TestCase):
         (self.app / ".blueprint/baseline" / key).unlink()
         with self.assertRaisesRegex(ValueError, "damaged"):
             preview(*self.args)
+
+    def test_resume_requires_recoverable_already_applied_files(self):
+        from unittest.mock import patch
+
+        import migrate
+
+        plan = preview(*self.args)
+        original = migrate.replace
+
+        def interrupt(path, data, mode):
+            if path.name == "file":
+                raise OSError("interrupted")
+            original(path, data, mode)
+
+        with patch.object(migrate, "replace", interrupt), self.assertRaises(OSError):
+            apply(*self.args, self.store, plan["planId"])
+        copy = self.store / "files/config"
+        body = copy.read_bytes()
+        copy.unlink()
+        for bad in (None, b"corrupt"):
+            if bad is not None:
+                copy.write_bytes(bad)
+            with self.assertRaisesRegex(ValueError, "backup"):
+                resume(*self.args, self.store, plan["planId"])
+            self.assertFalse((self.app / "new/file").exists())
+        copy.write_bytes(body)
+        self.assertEqual(resume(*self.args, self.store, plan["planId"])["resumed"], 1)
+        self.assertEqual(rollback(self.app, self.store)["restored"], 2)

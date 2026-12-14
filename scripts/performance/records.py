@@ -153,9 +153,22 @@ def policy(sample, registry):
     return row
 
 
+def run_fingerprints(raw):
+    """比较实际事件，不受版本标签、批次名、轮次名或额外注释影响。"""
+    return {
+        digest(
+            sorted(
+                (e["id"], float(e["startMs"]), float(e["endMs"]), e["outcome"], e["correct"])
+                for e in run["events"]
+            )
+        )
+        for run in raw["runs"]
+    }
+
+
 def evaluate(current, reference, proof, registry=None, store=None):
     data = read(current)
-    verify(data, proof)
+    raw = verify(data, proof)
     row = policy(data, registry)
     if not reference:
         verdict = assess(data)
@@ -184,4 +197,8 @@ def evaluate(current, reference, proof, registry=None, store=None):
     )
     require(digest(aggregate(historical["raw"])) == digest(old), "历史数据无法复算")
     require(old["captureId"] != data["captureId"], "复用了当前批次")
+    require(
+        run_fingerprints(raw).isdisjoint(run_fingerprints(historical["raw"])),
+        "复用了历史轮次的逐次事件",
+    )
     return assess(data, {**old, "scenario": data["scenario"]}, trusted_rule=row["ruleDigest"])

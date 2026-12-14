@@ -17,3 +17,7 @@ description: 定位卡顿、响应慢、内存增长和吞吐退化，检查真�
 ## 复核入口
 
 在项目根执行 `python3 scripts/performance/check.py`。源仓存在 `skeleton` 时在骨架内执行。用 `gate.py compare` 对照独立采集的完整样本，`diagnose.py` 只还原已有分段。明确分开自动测试与目标平台证据。不要把 Skill 本身作为验收依据。
+
+## Flutter 监测成本
+
+先核实独立观测、开关同源与完整窗口，再用 `scripts/performance/paired.py` 检查增量。按进程合并写入、内存和 CPU，验证无额外周期唤醒。真机精度不足、身份不符或旧版缺测时保留阻塞。升级前先保存制品与原始样本。跨重启按宿主已确认的操作及尝试关联，禁止重试业务或用账本补造时延。

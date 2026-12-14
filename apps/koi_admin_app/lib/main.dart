@@ -17,6 +17,10 @@ Future<void> main() async {
         library: 'koi_admin_app bootstrap',
       ),
     );
-    runApp(ProviderScope(child: BootstrapFailureApp(error: error)));
+    runApp(
+      ProviderScope(
+        child: PerformanceRoot(child: BootstrapFailureApp(error: error)),
+      ),
+    );
   }
 }

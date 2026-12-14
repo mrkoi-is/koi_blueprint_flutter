@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def inspect(reports, trace=None):
-    seen = set()
+    seen = {}
     timelines = defaultdict(list)
     totals = []
     reports = list(reports)
@@ -18,13 +18,19 @@ def inspect(reports, trace=None):
             {
                 "source": source,
                 "failures": report.get("failures", report.get("exportFailures", 0)),
-                **{k: report[k] for k in ("exportDropped", "exportFailures") if k in report},
+                **{
+                    k: report[k]
+                    for k in ("exportDropped", "exportFailures")
+                    if k in report
+                },
                 **{
                     key: report.get(key, 0)
                     for key in (
                         "mode",
                         "total",
                         "merged",
+                        "unconfirmed",
+                        "trimmedDetails",
                         "dropped",
                         "skipped",
                         "pending",
@@ -44,8 +50,10 @@ def inspect(reports, trace=None):
                 continue
             key = (source, row["id"], row["span"])
             if key in seen:
+                if seen[key] != row:
+                    raise ValueError("同一来源、操作和跨度存在冲突事件")
                 continue
-            seen.add(key)
+            seen[key] = row
             timelines[row["id"]].append({**row, "source": source})
     for rows in timelines.values():
         rows.sort(key=lambda r: (r["source"], r["atMs"]))
@@ -55,7 +63,11 @@ def inspect(reports, trace=None):
         present = {r["source"] for r in rows}
         spans = {r["span"] for r in rows}
         missing_parents = sorted(
-            {r["parentSpan"] for r in rows if r.get("parentSpan") and r["parentSpan"] not in spans}
+            {
+                r["parentSpan"]
+                for r in rows
+                if r.get("parentSpan") and r["parentSpan"] not in spans
+            }
         )
         coverage[key] = {
             "observedSources": sorted(present),
@@ -80,7 +92,10 @@ if __name__ == "__main__":
     print(
         json.dumps(
             inspect(
-                [(str(f), json.loads(f.read_text(encoding="utf-8"))) for f in args.files],
+                [
+                    (str(f), json.loads(f.read_text(encoding="utf-8")))
+                    for f in args.files
+                ],
                 args.trace,
             ),
             ensure_ascii=False,
